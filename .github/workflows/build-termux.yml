@@ -11,9 +11,26 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Download opencode
-        uses: actions/checkout@v4
-        with:
-          repository: anomalyco/opencode
+        run: |
+          SRC="anomalyco/opencode"
+          FOUND=""
+          TAGS=$(git ls-remote --tags --refs "https://github.com/$SRC.git" \
+            | sed 's|.*refs/tags/||' \
+            | grep -E '^v1\.[0-9]+\.[0-9]+$' \
+            | sort -rV)
+          for TAG in $TAGS; do
+            if curl -fsSL --retry 3 -o /dev/null "https://raw.githubusercontent.com/$SRC/$TAG/packages/opencode/script/build.ts"; then
+              FOUND="$TAG"
+              break
+            fi
+          done
+          if [ -z "$FOUND" ]; then
+            echo "::error::Не нашёл подходящую версию opencode"
+            exit 1
+          fi
+          echo "Собираю версию $FOUND"
+          git clone --depth 1 --branch "$FOUND" "https://github.com/$SRC.git" .
+          echo "OPENCODE_VERSION=${FOUND#v}" >> "$GITHUB_ENV"
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -65,7 +82,7 @@ jobs:
             echo "[4/4] Создаю команду $APP..."
             cat > "$PREFIX/bin/$APP" <<EOF
           #!$PREFIX/bin/bash
-          exec proot-distro login debian -- bash -c 'cd "\$1" 2>/dev/null || cd ~; shift; exec /usr/local/bin/$APP "\$@"' _ "\$PWD" "\$@"
+          exec proot-distro login debian -- bash -c 'cd "\$1" 2>/dev/null || cd ~; shift; export OPENCODE_DISABLE_AUTOUPDATE=1; exec /usr/local/bin/$APP "\$@"' _ "\$PWD" "\$@"
           EOF
             chmod 755 "$PREFIX/bin/$APP"
 
